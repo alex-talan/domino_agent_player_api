@@ -5,9 +5,94 @@ from domino_player.models import PlayRequest
 from domino_player.rules import (
     TILES,
     choose_fallback,
+    compute_next_player_fails,
     enumerate_legal_moves,
+    next_active_player,
     tile_points,
 )
+
+USER_EXAMPLE = {
+    "table": [10, 22, 19, 3],
+    "head": 1,
+    "tail": 0,
+    "p0": [22, 10],
+    "p1": [19],
+    "p2": [-1],
+    "p3": [3],
+    "to_play": "p1",
+    "your_tiles": [11, 4, 18, 13, 1, 6],
+}
+
+
+def test_next_player_fails_from_specified_example() -> None:
+    request = PlayRequest.model_validate(USER_EXAMPLE)
+
+    assert next_active_player(request) == "p2"
+    assert compute_next_player_fails(request) == [3, 4]
+
+
+def test_next_player_fails_is_empty_without_passes() -> None:
+    request = make_request(
+        table=[22, 19],
+        head=3,
+        tail=4,
+        p0=[22],
+        p1=[19],
+        to_play="p2",
+        your_tiles=[23],
+    )
+
+    assert compute_next_player_fails(request) == []
+
+
+def test_next_player_fails_skips_disqualified_next_player() -> None:
+    # p2 is disqualified, so p3 follows p1; p3 passed on ends {4, 3}.
+    request = make_request(
+        table=[22, 19, 10],
+        head=1,
+        tail=4,
+        p0=[22, 10],
+        p1=[19],
+        p2=None,
+        p3=[-1],
+        to_play="p1",
+        your_tiles=[11],
+    )
+
+    assert next_active_player(request) == "p3"
+    assert compute_next_player_fails(request) == [3, 4]
+
+
+def test_next_player_fails_is_empty_when_no_other_player_is_active() -> None:
+    request = make_request(
+        table=[22], head=4, tail=4, p0=[22], p1=None, p2=None, p3=None,
+        to_play="p0", your_tiles=[23],
+    )
+
+    assert next_active_player(request) is None
+    assert compute_next_player_fails(request) == []
+
+
+@pytest.mark.parametrize(("ends", "expected"), [((5, 5), [5]), ((3, 3), [3])])
+def test_next_player_fails_wraps_around_and_resolves_ambiguity_with_current_ends(
+    ends: tuple[int, int], expected: list[int]
+) -> None:
+    # (3,5) placed on ends {3,5} leaves either {5,5} or {3,3}; p0 then passes.
+    # The current ends disambiguate which replay branch really happened.
+    request = make_request(
+        table=[18, 19, 23, 20],
+        head=ends[0],
+        tail=ends[1],
+        p0=[18, -1],
+        p1=[19],
+        p2=[23],
+        p3=[20],
+        to_play="p3",
+        your_tiles=[0],
+    )
+
+    assert next_active_player(request) == "p0"
+    assert compute_next_player_fails(request) == expected
 
 
 def make_request(**overrides: object) -> PlayRequest:

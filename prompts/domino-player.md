@@ -19,4 +19,8 @@ LEGAL MOVES — JSON DATA
 Each entry contains tile, position, points, resulting_head and resulting_tail. These ends describe the table after that move. If no tile can be played, the list contains only the pass entry. Select one entry and return only its tile and position, without its annotations.
 {{LEGAL_MOVES_JSON}}
 
+NEXT PLAYER FAILS — JSON DATA
+Numbers the next active player after you (in p0..p3 turn order, skipping disqualified players) publicly failed to match: they passed while that number was exposed at an end. The application deduced them from the public histories; only numbers certain under every plausible replay are listed. An empty list means no such deduction is available. Playing a legal move whose resulting_head and resulting_tail both belong to this list will force that player to pass; exposing one of them reduces their options. Treat this as public evidence about one opponent, not as knowledge of their full hand.
+{{NEXT_PLAYER_FAILS}}
+
 Consider immediate finishing opportunities, remaining points, flexibility and publicly supported opponent threats. There is no requirement to select the tile with the highest points. Do not assume any hidden information. Return exactly {"tile": <integer>, "position": <string>} with no extra text.

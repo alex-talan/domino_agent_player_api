@@ -22,7 +22,7 @@ flowchart TD
 ```
 
 - **AI-Core agent:** `StructuredAgent[MoveResponse]` prepares role-tagged messages and delegates structured generation to the configured `LlmProvider`. Both `decide` and `repair` call this agent, not the provider directly.
-- **AI-Core prompt provider:** `StaticPromptProvider` supplies the system prompt loaded from `prompts/domino-system.md`. Its f-string template syntax requires literal braces to be escaped internally; the model receives the exact original text, including JSON examples. The player template still uses only the three specified literal JSON-token replacements, then becomes the agent's user query. This deliberately avoids interpreting game JSON as Jinja2 or f-string templates.
+- **AI-Core prompt provider:** `StaticPromptProvider` supplies the system prompt loaded from `prompts/domino-system.md`. Its f-string template syntax requires literal braces to be escaped internally; the model receives the exact original text, including JSON examples. The player template still uses only the four literal JSON-token replacements (`{{GAME_STATE_JSON}}`, `{{DECODED_CONTEXT_JSON}}`, `{{LEGAL_MOVES_JSON}}`, `{{NEXT_PLAYER_FAILS}}`), then becomes the agent's user query. This deliberately avoids interpreting game JSON as Jinja2 or f-string templates.
 - **Validation and repair:** Python checks the candidate against independently enumerated legal moves. Only malformed/illegal output can enter `repair`, at most once. A repair sends the original user prompt plus an application-generated correction; it does not echo invalid output or carry conversation history from another turn.
 - **Shared deadline:** preparation, graph transitions, provider retries, and repair use a single absolute turn deadline. Each generation is cancelled at that same deadline. There are no graph-level retries or extra agent loops. Deadline/provider failures route to `fallback`, then `record`. Keep deployment margin below the Master's timeout for local fallback, logging, and HTTP delivery.
 - **Request isolation:** state contains the authoritative request, legal moves, prompt, candidate, attempt/retry counts, deadline, and final move/source. There is no checkpointer, persistent memory, or retained hand. `/end` bypasses the graph and never calls an agent.
@@ -97,7 +97,9 @@ The response is exactly `{"tile": 2, "position": "head"}` or, when no tile is le
 
 `POST /end` accepts `{"win": true}` or `{"win": false}`, logs the result, and returns HTTP 200 with an empty body. It does not call the model or affect later turns.
 
-Prompts can be customized in `prompts/domino-system.md` and `prompts/domino-player.md`. Keep the three literal JSON placeholders in the player prompt exactly once each.
+Prompts can be customized in `prompts/domino-system.md` and `prompts/domino-player.md`. Keep the four literal JSON placeholders in the player prompt exactly once each.
+
+`{{NEXT_PLAYER_FAILS}}` is filled by `compute_next_player_fails` in `src/domino_player/rules.py`: the sorted numbers the next active player is known not to hold, deduced from their passes (each pass on a nonempty table means they held neither exposed end). Histories are replayed round by round in p0–p3 order, over every possible tile placement; only numbers proven on all branches consistent with the current `head`/`tail` are kept. Example: p1 to play, `p2: [-1]` passed on ends 4/3 → `[3, 4]`, so playing `(0,4)` on tail 0 exposes a 4 that p2 cannot answer.
 
 ## Checks
 

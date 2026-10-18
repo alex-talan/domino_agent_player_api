@@ -72,6 +72,33 @@ async def test_player_prompt_contains_context_and_only_literal_placeholders(
 
 
 @pytest.mark.asyncio
+async def test_player_prompt_contains_next_player_fails(settings) -> None:
+    provider = ScriptedProvider({"tile": 4, "position": "tail"})
+    player = DominoPlayer.create(settings, provider)
+
+    await player.play(
+        parse_request(
+            {
+                "table": [10, 22, 19, 3],
+                "head": 1,
+                "tail": 0,
+                "p0": [22, 10],
+                "p1": [19],
+                "p2": [-1],
+                "p3": [3],
+                "to_play": "p1",
+                "your_tiles": [11, 4, 18, 13, 1, 6],
+            }
+        )
+    )
+
+    user_text = provider.calls[0][1].text
+    section = user_text.split("NEXT PLAYER FAILS — JSON DATA", 1)[1]
+    assert "[3,4]" in section
+    assert not any(token in user_text for token in TOKENS)
+
+
+@pytest.mark.asyncio
 async def test_legal_lower_points_choice_is_honored(settings, game_request) -> None:
     provider = ScriptedProvider({"tile": 2, "position": "head"})
     player = DominoPlayer.create(settings, provider)

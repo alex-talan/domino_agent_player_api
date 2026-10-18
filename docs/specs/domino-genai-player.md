@@ -109,7 +109,7 @@ Use the supplied ends; a list of un-oriented identifiers alone does not specify 
 
 1. Validate the Master request and compute legal moves.
 2. Build a fresh context: rules and full catalogue in the system prompt; raw validated state, decoded hand and points, decoded table, legal moves and their resulting ends in the player prompt.
-3. Render `prompts/domino-player.md` by replacing its three literal placeholder tokens with serialized JSON. Do not use unrestricted formatting over the JSON examples in either prompt. Do not insert credentials or repository contents.
+3. Render `prompts/domino-player.md` by replacing its four literal placeholder tokens with serialized JSON. Do not use unrestricted formatting over the JSON examples in either prompt. Do not insert credentials or repository contents.
 4. Send `domino-system.md` as a system message and the rendered player prompt as a user message through the AI-Core integration. No conversation history carries over between turns. A valid no-move turn still goes to the LLM, with only the pass available, to meet the per-turn model-decision requirement.
 5. Request structured JSON matching the response schema. Where the selected provider lacks schema-constrained output, parse its JSON and perform the same strict local validation. Never execute generated code or use eval.
 6. Validate the model response syntactically and against the locally computed move list. A response with extra keys, an unowned tile, wrong end, unjustified pass, or non-JSON prose is invalid. Do not silently extract a different move from explanatory text.
@@ -122,6 +122,8 @@ This is a single bounded decision agent. It needs no web access, tools, multi-ag
 Replace `{{GAME_STATE_JSON}}` with exactly the validated request object. Replace `{{DECODED_CONTEXT_JSON}}` with an object containing `hand` entries (`tile`, `values`, `points`) in `your_tiles` order and `table` entries (`tile`, `values`) in table order. The values are catalogue values, not oriented tile ends.
 
 Replace `{{LEGAL_MOVES_JSON}}` with an array of objects containing `tile`, `position`, `points`, `resulting_head`, and `resulting_tail`. For a first move use its catalogue pair as the resulting ends and return `head`. For a matching end, replace that end with the tile's other number. A pass has zero points and unchanged ends. These annotations must be produced by Python, not inferred from model output.
+
+Replace `{{NEXT_PLAYER_FAILS}}` with the sorted JSON array returned by `compute_next_player_fails`: the numbers the next active player (cyclic order after `to_play`, skipping null histories) is known not to hold. Every pass by that player on a nonempty table proves they lack both exposed ends at that moment. The function replays the non-null histories round by round in p0–p3 order, branching over each possible placement of every tile, keeps branches consistent with the current `head`/`tail`, and returns only numbers proven on all of them. An empty array means no deduction. Exposing such a number on a move denies that end to the next player.
 
 The model may reason about possible opponents' holdings from visible plays and passes, but those are uncertain inferences. Per-player histories fully order moves across players, so they always reveal the exact ends at an earlier pass. Never fabricate a historical state or hidden hand.
 

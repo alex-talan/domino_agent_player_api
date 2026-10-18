@@ -4,12 +4,18 @@ import json
 from pathlib import Path
 
 from domino_player.models import PlayRequest
-from domino_player.rules import LegalMove, TILES
+from domino_player.rules import LegalMove, TILES, compute_next_player_fails
 
 GAME_STATE_TOKEN = "{{GAME_STATE_JSON}}"
 DECODED_CONTEXT_TOKEN = "{{DECODED_CONTEXT_JSON}}"
 LEGAL_MOVES_TOKEN = "{{LEGAL_MOVES_JSON}}"
-TOKENS = (GAME_STATE_TOKEN, DECODED_CONTEXT_TOKEN, LEGAL_MOVES_TOKEN)
+NEXT_PLAYER_FAILS_TOKEN = "{{NEXT_PLAYER_FAILS}}"
+TOKENS = (
+    GAME_STATE_TOKEN,
+    DECODED_CONTEXT_TOKEN,
+    LEGAL_MOVES_TOKEN,
+    NEXT_PLAYER_FAILS_TOKEN,
+)
 
 
 def load_prompt_files(prompts_dir: Path) -> tuple[str, str]:
@@ -51,6 +57,7 @@ def render_player_prompt(
         GAME_STATE_TOKEN: _to_json(request.model_dump(mode="json")),
         DECODED_CONTEXT_TOKEN: _to_json({"hand": hand, "table": table}),
         LEGAL_MOVES_TOKEN: _to_json([move.prompt_item() for move in legal_moves]),
+        NEXT_PLAYER_FAILS_TOKEN: _to_json(compute_next_player_fails(request)),
     }
     rendered = template
     for token, value in replacements.items():
