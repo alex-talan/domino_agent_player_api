@@ -14,7 +14,7 @@ from agents import StructuredAgent
 from prompt_providers import StaticPromptProvider
 
 from domino_player.decision import DominoPlayer, TurnInput
-from domino_player.models import MoveResponse, PlayRequest
+from domino_player.models import LlmMoveDecision, PlayRequest
 from domino_player.prompts import TOKENS
 from llm_providers.domain.entities.chat_message import ChatMessage
 from llm_providers.domain.ports.llm_provider import LlmProvider
@@ -24,6 +24,14 @@ from llm_providers.infrastructure.adapters._retrying_llm_provider import (
 
 
 OutputT = TypeVar("OutputT")
+REASONING = (
+    "I didn't choose strategy 1 because no tile finishes the hand. "
+    "So I preferred strategy 4 because it keeps flexibility."
+)
+
+
+def ok(tile: int, position: str, reasoning: str = REASONING) -> dict[str, object]:
+    return {"tile": tile, "position": position, "reasoning": reasoning}
 
 
 class ScriptedProvider(LlmProvider):
@@ -56,7 +64,7 @@ def parse_request(payload: dict[str, object]) -> PlayRequest:
 async def test_player_prompt_contains_context_and_only_literal_placeholders(
     settings, game_request
 ) -> None:
-    provider = ScriptedProvider({"tile": 2, "position": "head"})
+    provider = ScriptedProvider(ok(2, "head"))
     player = DominoPlayer.create(settings, provider)
 
     await player.play(parse_request(game_request))
@@ -73,7 +81,7 @@ async def test_player_prompt_contains_context_and_only_literal_placeholders(
 
 @pytest.mark.asyncio
 async def test_player_prompt_contains_next_player_fails(settings) -> None:
-    provider = ScriptedProvider({"tile": 4, "position": "tail"})
+    provider = ScriptedProvider(ok(4, "tail"))
     player = DominoPlayer.create(settings, provider)
 
     await player.play(
@@ -100,7 +108,7 @@ async def test_player_prompt_contains_next_player_fails(settings) -> None:
 
 @pytest.mark.asyncio
 async def test_legal_lower_points_choice_is_honored(settings, game_request) -> None:
-    provider = ScriptedProvider({"tile": 2, "position": "head"})
+    provider = ScriptedProvider(ok(2, "head"))
     player = DominoPlayer.create(settings, provider)
 
     move = await player.play(parse_request(game_request))
@@ -109,10 +117,57 @@ async def test_legal_lower_points_choice_is_honored(settings, game_request) -> N
 
 
 @pytest.mark.asyncio
+async def test_llm_chain_of_thought_is_logged_as_plain_text(
+    settings, game_request, caplog
+) -> None:
+    provider = ScriptedProvider(ok(2, "head"))
+    player = DominoPlayer.create(settings, provider)
+
+    with caplog.at_level(logging.INFO, logger="domino_player.decision"):
+        await player.play(parse_request(game_request))
+
+    record = next(r for r in caplog.records if "Chain of thought" in r.getMessage())
+    message = record.getMessage()
+    assert "player p0, tile 2 at head" in message
+    assert message.endswith(REASONING)
+    assert not message.lstrip().startswith("{")
+
+
+@pytest.mark.asyncio
+async def test_fallback_logs_no_chain_of_thought(settings, game_request, caplog) -> None:
+    provider = ScriptedProvider(RuntimeError("provider down"))
+    player = DominoPlayer.create(settings, provider)
+
+    with caplog.at_level(logging.INFO, logger="domino_player.decision"):
+        await player.play(parse_request(game_request))
+
+    assert "source=fallback" in caplog.text
+    assert "Chain of thought" not in caplog.text
+
+
+def test_console_logging_is_idempotent_plain_text() -> None:
+    from domino_player.logging_config import configure_console_logging
+
+    configure_console_logging()
+    configure_console_logging()
+    logger = logging.getLogger("domino_player")
+    handlers = [h for h in logger.handlers if h.get_name() == "domino_player_console"]
+    assert len(handlers) == 1
+    handler = cast(logging.StreamHandler, handlers[0])
+
+    record = logging.LogRecord(
+        "domino_player.decision", logging.INFO, __file__, 1,
+        "Chain of thought:\nline two", None, None,
+    )
+    formatted = handler.format(record)
+    assert formatted.endswith("domino_player.decision: Chain of thought:\nline two")
+
+
+@pytest.mark.asyncio
 async def test_real_ai_core_agent_and_prompt_provider_are_used(
     settings, game_request, monkeypatch
 ) -> None:
-    provider = ScriptedProvider({"tile": 2, "position": "head"})
+    provider = ScriptedProvider(ok(2, "head"))
     player = DominoPlayer.create(settings, provider)
     assert isinstance(player.agent, StructuredAgent)
     assert isinstance(player.prompt_provider, StaticPromptProvider)
@@ -127,7 +182,7 @@ async def test_real_ai_core_agent_and_prompt_provider_are_used(
     invoke.assert_awaited_once()
     get_prompt.assert_awaited_once_with({})
     assert provider.calls[0][0].text == player.system_prompt
-    assert player.agent.output_type is MoveResponse
+    assert player.agent.output_type is LlmMoveDecision
 
 
 def test_readme_mermaid_matches_compiled_graph(settings) -> None:
@@ -154,17 +209,17 @@ def test_readme_mermaid_matches_compiled_graph(settings) -> None:
     ("responses", "expected_path", "expected_source"),
     [
         (
-            [{"tile": 2, "position": "head"}],
+            [ok(2, "head")],
             ["prepare", "decide", "validate", "record"],
             "llm",
         ),
         (
-            [{"tile": 27, "position": "head"}, {"tile": 2, "position": "head"}],
+            [ok(27, "head"), ok(2, "head")],
             ["prepare", "decide", "validate", "repair", "validate", "record"],
             "llm",
         ),
         (
-            [{"tile": -1, "position": ""}, {"tile": -1, "position": ""}],
+            [ok(-1, ""), ok(-1, "")],
             ["prepare", "decide", "validate", "repair", "validate", "fallback", "record"],
             "fallback",
         ),
@@ -201,8 +256,8 @@ async def test_invalid_move_gets_one_repair_and_uses_legal_response(
     settings, game_request
 ) -> None:
     provider = ScriptedProvider(
-        {"tile": 27, "position": "tail"},
-        {"tile": 2, "position": "head"},
+        ok(27, "tail"),
+        ok(2, "head"),
     )
     player = DominoPlayer.create(settings, provider)
 
@@ -219,9 +274,11 @@ async def test_invalid_move_gets_one_repair_and_uses_legal_response(
 @pytest.mark.parametrize(
     "bad_response",
     [
-        {"tile": 2, "position": "head", "reasoning": "extra"},
+        {"tile": 2, "position": "head", "reasoning": "ok", "confidence": 0.9},
+        {"tile": 2, "position": "head"},
+        {"tile": 2, "position": "head", "reasoning": "   "},
         "The move should be tile 2 at head.",
-        {"tile": True, "position": "head"},
+        {"tile": True, "position": "head", "reasoning": "ok"},
     ],
 )
 async def test_invalid_output_shape_gets_repaired(
@@ -229,7 +286,7 @@ async def test_invalid_output_shape_gets_repaired(
 ) -> None:
     provider = ScriptedProvider(
         bad_response,
-        {"tile": 2, "position": "head"},
+        ok(2, "head"),
     )
     player = DominoPlayer.create(settings, provider)
 
@@ -242,8 +299,8 @@ async def test_invalid_output_shape_gets_repaired(
 @pytest.mark.asyncio
 async def test_failed_repair_uses_highest_points_fallback(settings, game_request) -> None:
     provider = ScriptedProvider(
-        {"tile": 27, "position": "tail"},
-        {"tile": 27, "position": "tail"},
+        ok(27, "tail"),
+        ok(27, "tail"),
     )
     player = DominoPlayer.create(settings, provider)
 
@@ -315,7 +372,7 @@ async def test_repair_shares_the_original_deadline(
             await asyncio.sleep(1)
             raise AssertionError("Repair must be cancelled before completion")
 
-    provider = SlowRepairProvider({"tile": -1, "position": ""})
+    provider = SlowRepairProvider(ok(-1, ""))
     player = DominoPlayer.create(
         replace(settings, turn_timeout_seconds=0.08), provider
     )
@@ -358,8 +415,12 @@ async def test_concurrent_graph_runs_do_not_share_hands_or_messages(
                 self.both_started.set()
             await self.both_started.wait()
             if '"your_tiles":[11]' in messages[-1].text:
-                return cast(OutputT, MoveResponse(tile=11, position="tail"))
-            return cast(OutputT, MoveResponse(tile=2, position="head"))
+                return cast(
+                    OutputT, LlmMoveDecision(tile=11, position="tail", reasoning="p1")
+                )
+            return cast(
+                OutputT, LlmMoveDecision(tile=2, position="head", reasoning="p0")
+            )
 
     provider = ConcurrentProvider()
     player = DominoPlayer.create(settings, provider)
@@ -397,8 +458,8 @@ async def test_retry_counts_survive_graph_node_contexts(
                 if attempts <= retries_before_success:
                     raise RuntimeError("429")
                 if is_repair:
-                    return {"tile": 2, "position": "head"}
-                return {"tile": -1, "position": ""}
+                    return ok(2, "head")
+                return ok(-1, "")
 
             return cast(OutputT, await self._with_retry(generate))
 
@@ -424,7 +485,7 @@ async def test_valid_pass_is_sent_to_llm_for_no_move_turn(settings, game_request
         tail=1,
         your_tiles=[27],
     )
-    provider = ScriptedProvider({"tile": -1, "position": ""})
+    provider = ScriptedProvider(ok(-1, ""))
     player = DominoPlayer.create(settings, provider)
 
     move = await player.play(parse_request(game_request))
@@ -438,7 +499,7 @@ def test_prompt_root_is_independent_of_working_directory(
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    player = DominoPlayer.create(settings, ScriptedProvider({"tile": 0, "position": "head"}))
+    player = DominoPlayer.create(settings, ScriptedProvider(ok(0, "head")))
 
     assert player.system_prompt
     assert player.player_template

@@ -16,7 +16,7 @@ from prompt_providers.infrastructure.adapters.static_prompt_provider import (
 from pydantic import ValidationError
 
 from domino_player.config import Settings
-from domino_player.models import MoveResponse, PlayRequest
+from domino_player.models import LlmMoveDecision, MoveResponse, PlayRequest
 from domino_player.prompts import load_prompt_files, render_player_prompt
 from domino_player.rules import LegalMove, choose_fallback, enumerate_legal_moves
 from llm_providers.domain.entities.chat_message import ChatMessage
@@ -25,12 +25,14 @@ from llm_providers.domain.ports.llm_provider import LlmProvider
 logger = logging.getLogger(__name__)
 REPAIR_PROMPTS = {
     "invalid_response_schema": (
-        "The previous response did not match the required two-field JSON schema. "
-        "Return exactly the required JSON object with no extra keys or prose."
+        "The previous response did not match the required JSON schema. Return "
+        "exactly one JSON object with the keys tile, position and reasoning, where "
+        "reasoning is a non-empty plain-text explanation, with no other keys or prose."
     ),
     "move_not_in_legal_moves": (
         "The previous move was not in the supplied legal-move list. Choose exactly "
-        "one listed move and return only its tile and position as the required JSON."
+        "one listed move and return its tile and position with your reasoning as "
+        "the required JSON."
     ),
 }
 
@@ -47,6 +49,7 @@ class TurnState(TurnInput):
     player_prompt: str
     candidate: object
     move: MoveResponse | None
+    reasoning: str | None
     attempts: int
     retry_count: int
     source: Literal["llm", "fallback"]
@@ -68,7 +71,9 @@ class DominoPlayer:
         # StaticPromptProvider uses f-string templates; preserve literal JSON braces.
         escaped_system = system_prompt.replace("{", "{{").replace("}", "}}")
         self.prompt_provider = StaticPromptProvider(escaped_system)
-        self.agent = StructuredAgent(self.prompt_provider, llm_provider, MoveResponse)
+        self.agent = StructuredAgent(
+            self.prompt_provider, llm_provider, LlmMoveDecision
+        )
         self.graph = self._build_graph()
 
     def _build_graph(self) -> CompiledStateGraph[TurnState, None, TurnInput, TurnState]:
@@ -127,6 +132,7 @@ class DominoPlayer:
             "retry_count": 0,
             "candidate": None,
             "move": None,
+            "reasoning": None,
             "failure_category": None,
         }
 
@@ -174,13 +180,17 @@ class DominoPlayer:
         if asyncio.get_running_loop().time() >= state["deadline"]:
             return {"failure_category": "turn_deadline"}
         try:
-            move = MoveResponse.model_validate(state["candidate"], strict=True)
+            decision = LlmMoveDecision.model_validate(state["candidate"], strict=True)
         except ValidationError:
             return {"failure_category": "invalid_response_schema"}
         legal = {(item.tile, item.position) for item in state["legal_moves"]}
-        if (move.tile, move.position) not in legal:
+        if (decision.tile, decision.position) not in legal:
             return {"failure_category": "move_not_in_legal_moves"}
-        return {"move": move, "source": "llm"}
+        return {
+            "move": decision.to_move(),
+            "reasoning": decision.reasoning.strip(),
+            "source": "llm",
+        }
 
     @staticmethod
     async def _route_validation(
@@ -199,6 +209,7 @@ class DominoPlayer:
     async def _fallback(self, state: TurnState) -> dict[str, object]:
         return {
             "move": choose_fallback(state["legal_moves"]),
+            "reasoning": None,
             "source": "fallback",
         }
 
@@ -219,4 +230,14 @@ class DominoPlayer:
             state["retry_count"],
             state["failure_category"] or "none",
         )
+        reasoning = state.get("reasoning")
+        if state["source"] == "llm" and reasoning:
+            logger.info(
+                "Chain of thought (request %s, player %s, tile %d at %s):\n%s",
+                state["request_id"],
+                state["request"].to_play,
+                move.tile,
+                move.position or "pass",
+                reasoning,
+            )
         return {}

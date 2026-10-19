@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from domino_player.config import Settings, create_provider
 from domino_player.decision import DominoPlayer
+from domino_player.logging_config import configure_console_logging
 from domino_player.models import EndRequest, MoveResponse, PlayRequest
 from llm_providers.domain.ports.llm_provider import LlmProvider
 
@@ -23,6 +24,7 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+        configure_console_logging()
         runtime_settings = settings or Settings.from_env()
         runtime_provider = (
             llm_provider if llm_provider is not None else create_provider(runtime_settings)

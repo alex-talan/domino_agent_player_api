@@ -1,4 +1,4 @@
-Choose your move for this turn using the system rules. Evaluate the supplied legal moves internally and return only the final move JSON.
+Choose your move for this turn using the system rules. Evaluate the supplied legal moves against each strategy below and return the final move JSON together with a plain-text `reasoning` explaining why you did or did not choose each strategy.
 
 ## FIELD DEFINITIONS
 - table: identifiers in spatial order along the chain. This is not necessarily chronological play order. Catalogue pairs are not oriented chain segments; use head and tail for exposed values.
@@ -16,7 +16,7 @@ The hand contains each identifier, its two catalogue values, and their points. T
 {{DECODED_CONTEXT_JSON}}
 
 ## LEGAL MOVES — JSON DATA
-Each entry contains tile, position, points, resulting_head and resulting_tail. These ends describe the table after that move. If no tile can be played, the list contains only the pass entry. Select one entry and return only its tile and position, without its annotations.
+Each entry contains tile, position, points, resulting_head and resulting_tail. These ends describe the table after that move. If no tile can be played, the list contains only the pass entry. Select one entry and return its tile and position (plus your reasoning), without its annotations.
 {{LEGAL_MOVES_JSON}}
 
 ## NEXT PLAYER FAILS — JSON DATA
@@ -143,9 +143,17 @@ A move that forces the next player to pass may be preferable to one that maximiz
 
 Do not blindly maximize a single criterion. Select the move that provides the best overall strategic advantage given the current game state, your remaining tiles, and the available public information.
 
-Evaluate these considerations internally and return only the required move JSON.
+Evaluate these considerations and explain your decision in the `reasoning` field of the response JSON.
+
+## REASONING FORMAT
+
+The `reasoning` field is a plain-text chain of thoughts (no Markdown, no lists, no line breaks required) that goes through strategies 1, 2 and 3 in order, then concludes with the strategy you preferred. For each strategy, say whether it applied to this position and why you did or did not follow it, citing concrete tiles and numbers. Use this shape:
+
+"I didn't choose strategy 1 because .... I didn't choose strategy 2 because .... I didn't choose strategy 3 because .... So I preferred strategy 4 because ..., therefore I play tile <id> at <position>."
+
+If you did follow one of strategies 1–3, conclude with that strategy instead (for example "So I preferred strategy 3 because ..."). When the only legal move is the pass, briefly explain why no tile can be played. Keep the reasoning concise (a few sentences) and consistent with the move you return.
 
 ---
 
 **IMPORTANT**: 
-There is no requirement to select the tile with the highest points. Do not assume any hidden information. Return exactly {"tile": <integer>, "position": <string>} with no extra text.
+There is no requirement to select the tile with the highest points. Do not assume any hidden information. Return exactly {"tile": <integer>, "position": <string>, "reasoning": <string>} with no extra text outside the JSON object.

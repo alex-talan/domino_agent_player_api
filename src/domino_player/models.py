@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, model_validator
 
 
 class PlayRequest(BaseModel):
@@ -54,6 +54,23 @@ class MoveResponse(BaseModel):
 
     tile: StrictInt = Field(ge=-1, le=27)
     position: Literal["head", "tail", ""]
+
+
+class LlmMoveDecision(BaseModel):
+    """Structured model output: the move plus its strategy-by-strategy explanation.
+
+    Only ``tile`` and ``position`` are ever returned to the Master; ``reasoning``
+    is logged locally as plain text.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True, revalidate_instances="always")
+
+    tile: StrictInt = Field(ge=-1, le=27)
+    position: Literal["head", "tail", ""]
+    reasoning: StrictStr = Field(min_length=1, max_length=4000, pattern=r"\S")
+
+    def to_move(self) -> MoveResponse:
+        return MoveResponse(tile=self.tile, position=self.position)
 
 
 class EndRequest(BaseModel):

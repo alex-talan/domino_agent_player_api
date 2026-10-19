@@ -47,7 +47,7 @@ Do not modify generic `ai-core/` source unless a real integration issue requires
 
 Load the two prompt files from a stable configured root. Serialize validated game data as JSON and replace only the three documented literal tokens in the player template. Verify no tokens remain. Never use repository instructions as the model's gameplay prompt.
 
-Use system and user message roles supported by the selected AI-Core adapter. Prefer its supported structured-output features. Strictly parse and validate the two-field response, rejecting extra keys and prose. Never eval model output. Do not request, expose or persist chain-of-thought; only the final move is needed.
+Use system and user message roles supported by the selected AI-Core adapter. Prefer its supported structured-output features. Strictly parse and validate the three-field response (`tile`, `position`, `reasoning`), rejecting extra keys, blank reasoning and prose outside the JSON. Never eval model output. Log the `reasoning` strategy explanation to the console as plain text for LLM decisions only; never return it to the Master or persist it.
 
 Use the actual AI-Core configuration mechanisms for provider/model/credentials. Do not hard-code a provider or model name or introduce direct provider SDK calls when the kit already supports the integration. Keep credentials in environment/secrets and provide a sanitized configuration example without actual keys.
 

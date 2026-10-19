@@ -95,6 +95,17 @@ Example:
 
 The response is exactly `{"tile": 2, "position": "head"}` or, when no tile is legal, `{"tile": -1, "position": ""}`. The model is asked to choose strategy; the application independently verifies the response against generated legal moves. Invalid model output gets at most one repair request. Provider errors, invalid repaired output, and deadline expiry use the deterministic fallback: highest tile points, then lowest identifier, then head before tail. The fallback source and sanitized failure category are logged.
 
+### LLM reasoning (chain of thought) logging
+
+The model must return `{"tile": <int>, "position": "head"|"tail"|"", "reasoning": "<text>"}`. `reasoning` explains, strategy by strategy, why each strategy in `prompts/domino-player.md` was or was not chosen (for example "I didn't choose strategy 1 because … So I preferred strategy 4 because …"). Missing, blank or overlong reasoning, or extra keys, trigger the single repair. For accepted LLM moves the `record` node logs it to stdout as plain text:
+
+```text
+2025-01-01 12:00:00,000 INFO domino_player.decision: Chain of thought (request 1f3c…, player p1, tile 4 at tail):
+I didn't choose strategy 1 because … So I preferred strategy 3 because …
+```
+
+Fallback moves log no reasoning. The reasoning is never returned to the Master (the `/play` response model is `{tile, position}` only) and is not persisted. This is a user-requested deviation from the original "no chain-of-thought" guidance; the text is the model's stated explanation, not guaranteed to reflect its internal computation.
+
 `POST /end` accepts `{"win": true}` or `{"win": false}`, logs the result, and returns HTTP 200 with an empty body. It does not call the model or affect later turns.
 
 Prompts can be customized in `prompts/domino-system.md` and `prompts/domino-player.md`. Keep the four literal JSON placeholders in the player prompt exactly once each.

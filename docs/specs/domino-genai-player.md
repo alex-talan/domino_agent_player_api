@@ -111,11 +111,11 @@ Use the supplied ends; a list of un-oriented identifiers alone does not specify 
 2. Build a fresh context: rules and full catalogue in the system prompt; raw validated state, decoded hand and points, decoded table, legal moves and their resulting ends in the player prompt.
 3. Render `prompts/domino-player.md` by replacing its four literal placeholder tokens with serialized JSON. Do not use unrestricted formatting over the JSON examples in either prompt. Do not insert credentials or repository contents.
 4. Send `domino-system.md` as a system message and the rendered player prompt as a user message through the AI-Core integration. No conversation history carries over between turns. A valid no-move turn still goes to the LLM, with only the pass available, to meet the per-turn model-decision requirement.
-5. Request structured JSON matching the response schema. Where the selected provider lacks schema-constrained output, parse its JSON and perform the same strict local validation. Never execute generated code or use eval.
-6. Validate the model response syntactically and against the locally computed move list. A response with extra keys, an unowned tile, wrong end, unjustified pass, or non-JSON prose is invalid. Do not silently extract a different move from explanatory text.
-7. Return the accepted move. Do not return model reasoning or diagnostics to the Master.
+5. Request structured JSON matching the LLM response schema (`tile`, `position`, `reasoning`). Where the selected provider lacks schema-constrained output, parse its JSON and perform the same strict local validation. Never execute generated code or use eval.
+6. Validate the model response syntactically and against the locally computed move list. A response with extra keys, missing or blank reasoning, an unowned tile, wrong end, unjustified pass, or non-JSON prose is invalid. Do not silently extract a different move from explanatory text.
+7. Log the accepted LLM `reasoning` locally to the console as plain text, then return only `tile` and `position`. Do not return model reasoning or diagnostics to the Master.
 
-This is a single bounded decision agent. It needs no web access, tools, multi-agent orchestration, or autonomous loop. Strategic analysis can be internal; only the final JSON is requested and retained as model output.
+This is a single bounded decision agent. It needs no web access, tools, multi-agent orchestration, or autonomous loop. The model returns a short, user-visible strategy explanation in `reasoning` (why each strategy in the player prompt was or was not chosen); it is used only for local console logging.
 
 ### Context structure
 
@@ -129,14 +129,17 @@ The model may reason about possible opponents' holdings from visible plays and p
 
 ## Output schema
 
+LLM response (the `/play` HTTP response stays exactly `{"tile", "position"}`):
+
 ```json
 {
   "type": "object",
   "properties": {
     "tile": {"type": "integer", "minimum": -1, "maximum": 27},
-    "position": {"type": "string", "enum": ["head", "tail", ""]}
+    "position": {"type": "string", "enum": ["head", "tail", ""]},
+    "reasoning": {"type": "string", "minLength": 1, "maxLength": 4000}
   },
-  "required": ["tile", "position"],
+  "required": ["tile", "position", "reasoning"],
   "additionalProperties": false
 }
 ```
@@ -159,7 +162,7 @@ Move selection is stateless across turns and games. The same instance may serve 
 
 Use environment configuration for provider/model, credentials, total deadline, model-generation settings where supported, and bind address/port. Document actual names after inspecting AI-Core. Keep credentials out of Git, prompts and logs. Load prompts relative to a configured project/package root, not the current working directory.
 
-Log a locally generated request correlation ID, current player, selected move, decision source (`llm` or `fallback`), elapsed time, retry count and sanitized failure category; token usage when available. Do not claim a shared game ID, log secrets, or request/store private chain-of-thought. Default model settings should favor stable structured responses where supported, without promising determinism.
+Log a locally generated request correlation ID, current player, selected move, decision source (`llm` or `fallback`), elapsed time, retry count and sanitized failure category; token usage when available. Do not claim a shared game ID or log secrets. For LLM decisions, also log the model's `reasoning` explanation to the console as plain text; fallback decisions have none. Never send it to the Master or persist it. Default model settings should favor stable structured responses where supported, without promising determinism.
 
 ## Acceptance criteria
 

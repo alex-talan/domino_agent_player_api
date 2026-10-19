@@ -3,6 +3,10 @@ from fastapi.testclient import TestClient
 from domino_player.app import create_app
 
 
+def ok(tile: int, position: str) -> dict[str, object]:
+    return {"tile": tile, "position": position, "reasoning": "So I preferred strategy 1."}
+
+
 class ApiProvider:
     def __init__(self, *responses: object) -> None:
         self.responses = list(responses)
@@ -20,20 +24,21 @@ class ApiProvider:
 def test_play_returns_exact_legal_move_and_end_has_no_body(
     settings, game_request
 ) -> None:
-    provider = ApiProvider({"tile": 2, "position": "head"})
+    provider = ApiProvider(ok(2, "head"))
     with TestClient(create_app(settings, provider)) as client:
         response = client.post("/play", json=game_request)
         end_response = client.post("/end", json={"win": True})
 
     assert response.status_code == 200
     assert response.json() == {"tile": 2, "position": "head"}
+    assert "reasoning" not in response.text
     assert end_response.status_code == 200
     assert end_response.content == b""
     assert provider.call_count == 1
 
 
 def test_invalid_input_is_400_and_never_calls_model(settings, game_request) -> None:
-    provider = ApiProvider({"tile": 2, "position": "head"})
+    provider = ApiProvider(ok(2, "head"))
     game_request["your_tiles"] = [True]
 
     with TestClient(create_app(settings, provider)) as client:
@@ -47,7 +52,7 @@ def test_invalid_input_is_400_and_never_calls_model(settings, game_request) -> N
 def test_end_does_not_block_later_turn_and_does_not_call_model(
     settings, game_request
 ) -> None:
-    provider = ApiProvider({"tile": 2, "position": "head"})
+    provider = ApiProvider(ok(2, "head"))
     with TestClient(create_app(settings, provider)) as client:
         assert client.post("/end", json={"win": False}).status_code == 200
         assert client.post("/end", json={"win": False}).status_code == 200
@@ -59,8 +64,8 @@ def test_end_does_not_block_later_turn_and_does_not_call_model(
 
 def test_each_request_uses_its_own_authoritative_hand(settings, game_request) -> None:
     provider = ApiProvider(
-        {"tile": 2, "position": "head"},
-        {"tile": 11, "position": "tail"},
+        ok(2, "head"),
+        ok(11, "tail"),
     )
     with TestClient(create_app(settings, provider)) as client:
         first = client.post("/play", json=game_request)
@@ -74,7 +79,7 @@ def test_each_request_uses_its_own_authoritative_hand(settings, game_request) ->
 
 def test_history_null_for_another_player_is_accepted(settings, game_request) -> None:
     game_request["p2"] = None
-    provider = ApiProvider({"tile": 2, "position": "head"})
+    provider = ApiProvider(ok(2, "head"))
     with TestClient(create_app(settings, provider)) as client:
         response = client.post("/play", json=game_request)
 
