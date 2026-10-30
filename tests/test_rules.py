@@ -6,6 +6,7 @@ from domino_player.rules import (
     TILES,
     choose_fallback,
     compute_next_player_fails,
+    compute_team_context,
     enumerate_legal_moves,
     next_active_player,
     tile_points,
@@ -105,7 +106,7 @@ def make_request(**overrides: object) -> PlayRequest:
         "p2": [],
         "p3": [],
         "to_play": "p0",
-        "your_tiles": [0],
+        "your_tiles": [27],
     }
     payload.update(overrides)
     return PlayRequest.model_validate(payload)
@@ -115,21 +116,71 @@ def test_catalogue_and_tile_zero_are_preserved() -> None:
     assert len(TILES) == 28
     assert TILES[0] == (0, 0)
     assert tile_points(0) == 0
-    assert [(move.tile, move.position) for move in enumerate_legal_moves(make_request())] == [
-        (0, "head")
+    request = make_request(table=[6, 27], head=0, tail=6, your_tiles=[0])
+    assert [(move.tile, move.position) for move in enumerate_legal_moves(request)] == [
+        (0, "head"),
     ]
 
 
-def test_empty_table_allows_each_tile_once_at_head() -> None:
+def test_empty_table_requires_double_six_at_head() -> None:
     moves = enumerate_legal_moves(make_request(your_tiles=[0, 3, 27]))
 
     assert [(move.tile, move.position) for move in moves] == [
-        (0, "head"),
-        (3, "head"),
         (27, "head"),
     ]
-    assert moves[1].resulting_head == 0
-    assert moves[1].resulting_tail == 3
+    assert moves[0].resulting_head == 6
+    assert moves[0].resulting_tail == 6
+    assert moves[0].points == 12
+    assert choose_fallback(moves).model_dump() == {"tile": 27, "position": "head"}
+
+
+@pytest.mark.parametrize(
+    ("player", "team", "teammate", "opponents"),
+    [
+        ("p0", "Team0", "p2", ["p1", "p3"]),
+        ("p1", "Team1", "p3", ["p0", "p2"]),
+        ("p2", "Team0", "p0", ["p1", "p3"]),
+        ("p3", "Team1", "p1", ["p0", "p2"]),
+    ],
+)
+def test_team_membership_is_derived_from_current_identity(
+    player: str, team: str, teammate: str, opponents: list[str]
+) -> None:
+    request = make_request(
+        table=[27], head=6, tail=6, your_tiles=[0], to_play=player,
+    )
+    context = compute_team_context(request)
+
+    assert context["team"] == team
+    assert context["teammate"] == teammate
+    assert context["opponents"] == opponents
+    assert context["next_player"] == ("p1", "p2", "p3", "p0")[int(player[1])]
+    assert context["next_player_is_teammate"] is False
+
+
+def test_next_active_player_can_be_teammate_after_disqualification() -> None:
+    request = make_request(
+        table=[27], head=6, tail=6, your_tiles=[0], p0=[27], p1=None, p2=[-1],
+    )
+
+    assert compute_team_context(request)["next_player"] == "p2"
+    assert compute_team_context(request)["next_player_is_teammate"] is True
+    assert compute_next_player_fails(request) == [6]
+
+
+def test_team_context_without_another_active_player() -> None:
+    request = make_request(p1=None, p2=None, p3=None)
+
+    assert compute_team_context(request)["next_player"] is None
+    assert compute_team_context(request)["next_player_is_teammate"] is False
+
+
+def test_double_six_is_not_mandatory_after_opening() -> None:
+    request = make_request(table=[6], head=0, tail=6, your_tiles=[0, 27])
+
+    assert {(move.tile, move.position) for move in enumerate_legal_moves(request)} == {
+        (0, "head"), (27, "tail"),
+    }
 
 
 def test_both_ends_are_enumerated_independently() -> None:
@@ -200,6 +251,10 @@ def test_fallback_uses_points_then_identifier_then_head() -> None:
         {"to_play": "p0", "p0": None},
         {"your_tiles": []},
         {"extra": "not accepted"},
+        {"your_tiles": [0, 3]},
+        {"to_play": "p1"},
+        {"to_play": "p2"},
+        {"to_play": "p3"},
     ],
 )
 def test_invalid_request_shapes_are_rejected(overrides: dict[str, object]) -> None:

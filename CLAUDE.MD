@@ -39,13 +39,17 @@ Do not modify generic `ai-core/` source unless a real integration issue requires
 - Compute all legal moves independently, then validate the model output against them. Schema-valid JSON alone is not sufficient.
 - Never forward an illegal move or pass when a legal tile exists. Use the documented fallback when the model fails.
 - Preserve the exact tile-index catalogue. Tile 0 is not false/no-move; -1 is the pass sentinel.
+- Team0 is p0+p2 and Team1 is p1+p3; either teammate finishing wins for the team. Never sum teammates' hands to score a blocked game.
+- On an empty table only p0 holding tile 27 may play, and its sole legal move is tile 27 (6,6) at head, including fallback.
+- In a block, only the last tile player's remaining pips and the next player's remaining pips are compared; lower wins for their team, with ties awarded to the blocker's team. The Master owns winner adjudication.
+- Preserve native single-player startup and paired-container startup without private communication between teammates.
 - Do not infer tile orientation from identifier order. Use supplied ends.
 - Keep public-history deductions uncertain; do not invent hidden hands or missing move chronology.
 - `/end` records the supplied result without a model call and does not block later valid turns.
 
 ## Prompt and model integration
 
-Load the two prompt files from a stable configured root. Serialize validated game data as JSON and replace only the three documented literal tokens in the player template. Verify no tokens remain. Never use repository instructions as the model's gameplay prompt.
+Load the two prompt files from a stable configured root. Serialize validated game data as JSON and replace only the four documented literal tokens in the player template. Include derived team context inside decoded context, not in the Master payload. Verify no tokens remain. Never use repository instructions as the model's gameplay prompt.
 
 Use system and user message roles supported by the selected AI-Core adapter. Prefer its supported structured-output features. Strictly parse and validate the three-field response (`tile`, `position`, `reasoning`), rejecting extra keys, blank reasoning and prose outside the JSON. Never eval model output. Log the `reasoning` strategy explanation to the console as plain text for LLM decisions only; never return it to the Master or persist it.
 

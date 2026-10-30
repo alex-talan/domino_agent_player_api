@@ -1,0 +1,17 @@
+**
+!Dockerfile
+!requirements.txt
+!ai-core/
+!ai-core/**
+!src/
+!src/**
+!prompts/
+!prompts/**
+**/__pycache__/
+**/*.py[cod]
+**/*.egg-info/
+**/.venv/
+**/.env
+**/*.env
+**/.git/
+**/.pytest_cache/

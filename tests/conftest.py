@@ -32,3 +32,18 @@ def game_request() -> dict[str, object]:
         "to_play": "p0",
         "your_tiles": [2, 11],
     }
+
+
+@pytest.fixture
+def opening_request() -> dict[str, object]:
+    return {
+        "table": [],
+        "head": None,
+        "tail": None,
+        "p0": [],
+        "p1": [],
+        "p2": [],
+        "p3": [],
+        "to_play": "p0",
+        "your_tiles": [0, 3, 27, 6, 12, 17, 21],
+    }

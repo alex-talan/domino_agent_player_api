@@ -1,3 +1,5 @@
+import pytest
+
 from fastapi.testclient import TestClient
 
 from domino_player.app import create_app
@@ -84,3 +86,44 @@ def test_history_null_for_another_player_is_accepted(settings, game_request) -> 
         response = client.post("/play", json=game_request)
 
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"to_play": "p1"},
+        {"to_play": "p2"},
+        {"to_play": "p3"},
+        {"your_tiles": [0, 3]},
+    ],
+)
+def test_invalid_opening_never_calls_model(settings, opening_request, overrides) -> None:
+    opening_request.update(overrides)
+    provider = ApiProvider()
+    with TestClient(create_app(settings, provider)) as client:
+        response = client.post("/play", json=opening_request)
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_request"
+    assert provider.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("responses", "calls"),
+    [
+        ([ok(27, "head")], 1),
+        ([ok(0, "head"), ok(27, "head")], 2),
+        ([ok(-1, ""), ok(27, "tail")], 2),
+        ([RuntimeError("unavailable")], 1),
+    ],
+)
+def test_opening_is_double_six_including_repair_and_fallback(
+    settings, opening_request, responses, calls
+) -> None:
+    provider = ApiProvider(*responses)
+    with TestClient(create_app(settings, provider)) as client:
+        response = client.post("/play", json=opening_request)
+
+    assert response.status_code == 200
+    assert response.json() == {"tile": 27, "position": "head"}
+    assert provider.call_count == calls

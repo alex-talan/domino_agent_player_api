@@ -46,6 +46,11 @@ class PlayRequest(BaseModel):
 
         if getattr(self, self.to_play) is None:
             raise ValueError("to_play history must not be null")
+        if not self.table:
+            if self.to_play != "p0":
+                raise ValueError("only p0 may open the table")
+            if 27 not in self.your_tiles:
+                raise ValueError("p0 must hold tile 27 (6,6) to open the table")
         return self
 
 

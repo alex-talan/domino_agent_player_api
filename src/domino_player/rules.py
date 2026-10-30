@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, TypedDict
 
 from domino_player.models import MoveResponse, PlayRequest
 
@@ -67,12 +67,7 @@ def enumerate_legal_moves(request: PlayRequest) -> list[LegalMove]:
     moves: list[LegalMove] = []
 
     if not request.table:
-        for tile_id in request.your_tiles:
-            left, right = TILES[tile_id]
-            moves.append(
-                LegalMove(tile_id, "head", left + right, left, right)
-            )
-        return moves
+        return [LegalMove(27, "head", 12, 6, 6)]
 
     assert request.head is not None and request.tail is not None
     for tile_id in request.your_tiles:
@@ -103,6 +98,29 @@ def enumerate_legal_moves(request: PlayRequest) -> list[LegalMove]:
 
 
 PLAYERS = ("p0", "p1", "p2", "p3")
+
+
+class TeamContext(TypedDict):
+    team: str
+    teammate: str
+    opponents: list[str]
+    next_player: str | None
+    next_player_is_teammate: bool
+
+
+def compute_team_context(request: PlayRequest) -> TeamContext:
+    index = PLAYERS.index(request.to_play)
+    teammate = PLAYERS[(index + 2) % len(PLAYERS)]
+    next_player = next_active_player(request)
+    return {
+        "team": f"Team{index % 2}",
+        "teammate": teammate,
+        "opponents": [
+            player for offset, player in enumerate(PLAYERS) if offset % 2 != index % 2
+        ],
+        "next_player": next_player,
+        "next_player_is_teammate": next_player == teammate,
+    }
 
 
 @dataclass(frozen=True)

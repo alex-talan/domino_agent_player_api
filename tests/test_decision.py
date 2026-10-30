@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import re
 import time
@@ -77,6 +78,67 @@ async def test_player_prompt_contains_context_and_only_literal_placeholders(
     assert '"tile":2,"position":"head"' in user_message.text
     assert '"tile":11,"position":"tail"' in user_message.text
     assert not any(token in user_message.text for token in TOKENS)
+
+
+@pytest.mark.asyncio
+async def test_opening_prompt_contains_only_forced_move(settings, opening_request) -> None:
+    provider = ScriptedProvider(ok(27, "head"))
+    player = DominoPlayer.create(settings, provider)
+
+    await player.play(parse_request(opening_request))
+
+    text = provider.calls[0][1].text
+    section = text.split("## LEGAL MOVES", 1)[1]
+    decoder = json.JSONDecoder()
+    moves, _ = decoder.raw_decode(section[section.index("[{"):])
+    assert moves == [
+        {"tile": 27, "position": "head", "points": 12,
+         "resulting_head": 6, "resulting_tail": 6}
+    ]
+    assert not any(token in text for token in TOKENS)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("identity", "team", "teammate"),
+    [("p0", "Team0", "p2"), ("p1", "Team1", "p3"),
+     ("p2", "Team0", "p0"), ("p3", "Team1", "p1")],
+)
+async def test_model_receives_derived_team_context(
+    settings, game_request, identity, team, teammate
+) -> None:
+    provider = ScriptedProvider(ok(2, "head"))
+    player = DominoPlayer.create(settings, provider)
+    game_request["to_play"] = identity
+
+    await player.play(parse_request(game_request))
+
+    system, user = provider.calls[0]
+    assert f'"team":"{team}","teammate":"{teammate}"' in user.text
+    assert '"next_player_is_teammate":false' in user.text
+    assert "tie wins for the blocker's team" in system.text
+    assert "Never sum teammates' hands or compare all four players" in system.text
+    assert "wins for their entire team" in system.text
+
+
+@pytest.mark.asyncio
+async def test_model_is_warned_when_next_active_player_is_teammate(settings) -> None:
+    provider = ScriptedProvider(ok(-1, ""))
+    player = DominoPlayer.create(settings, provider)
+    request = parse_request(
+        {
+            "table": [27], "head": 6, "tail": 6,
+            "p0": [27], "p1": None, "p2": [-1], "p3": [],
+            "to_play": "p0", "your_tiles": [0],
+        }
+    )
+
+    await player.play(request)
+
+    text = provider.calls[0][1].text
+    assert '"next_player":"p2","next_player_is_teammate":true' in text
+    assert "[6]" in text.split("NEXT PLAYER FAILS — JSON DATA", 1)[1]
+    assert "this player is your teammate" in text
 
 
 @pytest.mark.asyncio
@@ -322,7 +384,10 @@ async def test_provider_failure_falls_back_without_repair(settings, game_request
 
 
 @pytest.mark.asyncio
-async def test_timeout_falls_back_and_cancels_provider_work(settings, game_request) -> None:
+@pytest.mark.parametrize("opening", [False, True])
+async def test_timeout_falls_back_and_cancels_provider_work(
+    settings, game_request, opening_request, opening
+) -> None:
     class SlowProvider(ScriptedProvider):
         def __init__(self) -> None:
             super().__init__()
@@ -350,9 +415,12 @@ async def test_timeout_falls_back_and_cancels_provider_work(settings, game_reque
     player = DominoPlayer.create(settings, provider)
 
     started = time.monotonic()
-    move = await player.play(parse_request(game_request))
+    move = await player.play(parse_request(opening_request if opening else game_request))
 
-    assert move.model_dump() == {"tile": 11, "position": "tail"}
+    expected = {"tile": 27, "position": "head"} if opening else {
+        "tile": 11, "position": "tail",
+    }
+    assert move.model_dump() == expected
     assert time.monotonic() - started < 0.2
     assert provider.cancelled
 
@@ -399,8 +467,9 @@ async def test_repair_shares_the_original_deadline(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("second_identity", ["p1", "p2"])
 async def test_concurrent_graph_runs_do_not_share_hands_or_messages(
-    settings, game_request
+    settings, game_request, second_identity
 ) -> None:
     class ConcurrentProvider(ScriptedProvider):
         def __init__(self) -> None:
@@ -424,7 +493,7 @@ async def test_concurrent_graph_runs_do_not_share_hands_or_messages(
 
     provider = ConcurrentProvider()
     player = DominoPlayer.create(settings, provider)
-    second_request = {**game_request, "to_play": "p1", "your_tiles": [11]}
+    second_request = {**game_request, "to_play": second_identity, "your_tiles": [11]}
 
     first, second = await asyncio.gather(
         player.play(parse_request(game_request)),
@@ -435,6 +504,8 @@ async def test_concurrent_graph_runs_do_not_share_hands_or_messages(
     assert second.model_dump() == {"tile": 11, "position": "tail"}
     assert len(provider.calls) == 2
     assert all(len(messages) == 2 for messages in provider.calls)
+    if second_identity == "p2":
+        assert all('"team":"Team0"' in messages[-1].text for messages in provider.calls)
 
 
 @pytest.mark.asyncio

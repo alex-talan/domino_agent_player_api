@@ -1,0 +1,23 @@
+name: domino-team
+
+x-player: &player
+  image: domino-player:local
+  build:
+    context: .
+  env_file:
+    - .env
+  environment:
+    APP_HOST: 0.0.0.0
+    APP_PORT: "8000"
+    DOMINO_PROMPTS_DIR: /app/prompts
+    PYTHONPATH: /app/ai-core:/app/src
+
+services:
+  player-p0:
+    <<: *player
+    ports:
+      - "8000:8000"
+  player-p2:
+    <<: *player
+    ports:
+      - "8002:8000"
