@@ -39,7 +39,7 @@ flowchart TD
 Requires Python 3.11 or newer. From the repository root:
 
 ```powershell
-py -m venv .venv
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
