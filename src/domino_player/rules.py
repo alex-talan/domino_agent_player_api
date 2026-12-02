@@ -106,6 +106,7 @@ class TeamContext(TypedDict):
     opponents: list[str]
     next_player: str | None
     next_player_is_teammate: bool
+    block_comparison_player: str
 
 
 def compute_team_context(request: PlayRequest) -> TeamContext:
@@ -120,6 +121,8 @@ def compute_team_context(request: PlayRequest) -> TeamContext:
         ],
         "next_player": next_player,
         "next_player_is_teammate": next_player == teammate,
+        # The Master's block comparison always uses the fixed next seat, even if disqualified.
+        "block_comparison_player": PLAYERS[(index + 1) % len(PLAYERS)],
     }
 
 

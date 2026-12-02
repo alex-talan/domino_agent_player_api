@@ -54,6 +54,15 @@ Implement only the required player callbacks: `POST /play` and `POST /end`. API 
 | `to_play` | Identity of the player called, one of `p0`–`p3`. |
 | `your_tiles` | Authoritative remaining hand for this turn. Initially seven; reduced by the Master after accepted plays. |
 
+The Master also sends two optional diagnostic fields that are not shown above:
+
+| Field | Meaning |
+|---|---|
+| `game_id` | Game identifier assigned by the Master (UUID string). Log it; never use it for move selection. |
+| `turn` | Positive integer turn number within the game, starting at 1 and incremented for every requested play. Log it. |
+
+Both may be omitted or null. They are not part of the decision context and are not rendered into prompts.
+
 Return HTTP 200 with exactly these two fields:
 
 ```json
@@ -66,13 +75,13 @@ When no move exists, return:
 {"tile": -1, "position": ""}
 ```
 
-A pass is forbidden if any legal move exists. The Master disqualifies cheating players and players whose API times out. The Master owns the final legality decision and table orientation.
+A pass is forbidden if any legal move exists. The Master disqualifies cheating players and players whose API times out. If `p0` fails the opening, the Master ends the game as a forfeit (Team1 wins) and never sends an empty-table request to `p1`–`p3`. The Master owns the final legality decision and table orientation.
 
 ### POST /end
 
-Accept `{"win": true}` or `{"win": false}`; record/log the supplied team outcome and return HTTP 200 with no body. Both teammates belong to the winning team, regardless of which player finished or won the blocked comparison. Repeated notifications are harmless. No model call is necessary for this endpoint.
+Accept `{"win": true}` or `{"win": false}` plus the optional fields `your_tiles` (the recipient's final hand: zero to seven unique identifiers from 0 to 27), `game_id` (UUID string), `turn` (positive integer), `player` (`p0`–`p3`, the recipient seat), `reason` (`domino`, `blocked`, `forfeit` or `no_contest`) and `winning_team` (`Team0`, `Team1` or null). Invalid values return HTTP 400; any other property is still rejected. Record/log the supplied team outcome, including the optional diagnostics when present, and return HTTP 200 with no body. Both teammates belong to the winning team, regardless of which player finished or won the blocked comparison. Repeated notifications are harmless. No model call is necessary for this endpoint.
 
-The first player who empties their hand wins for their entire team. In a blocked game, the blocker is the last player to place a tile, not the last to pass. The Master compares only that player's remaining pip total with the remaining pip total of the player to their right (the next player in turn order). The lower total wins for that player's team. On equal totals, the blocker's team wins; there is no tied/shared result between teams. Do not sum teammates' hands or compare the minimum across all four players.
+The first player who empties their hand wins for their entire team. In a blocked game, the blocker is the last player to place a tile, not the last to pass. The Master compares only that player's remaining pip total with the remaining pip total of the player to their right: the fixed next seat in turn order (`p0`→`p1`→`p2`→`p3`→`p0`), even if that seat is disqualified (then the other contender wins). The lower total wins for that player's team. On equal totals, the blocker's team wins; there is no tied/shared result between teams. Do not sum teammates' hands or compare the minimum across all four players.
 
 Disqualified players' tiles leave play; team membership remains fixed. Block detection and adjudication when players are disqualified remain the Master's responsibility. The Player does not implement end detection or calculate a winner from unavailable private hands.
 
@@ -98,13 +107,13 @@ Tile points equal its two numbers' sum. Identifier 0 is a genuine tile; -1 is on
 
 Validate before building any prompt or invoking the LLM:
 
-- All documented fields are required; reject invalid input with HTTP 400 using a consistent error body. Configure FastAPI validation handlers accordingly.
+- All documented fields are required except the optional diagnostic fields `game_id` and `turn`; reject invalid input with HTTP 400 using a consistent error body. Configure FastAPI validation handlers accordingly.
 - `table` and `your_tiles` contain distinct integer identifiers from 0 to 27, with no overlap. Booleans and numeric strings are not integer identifiers.
 - `your_tiles` contains one to seven tiles. An empty hand is an invalid turn request: the Master should already have ended the game.
 - `head` and `tail` are both null for an empty table, or both strict integers from 0 to 6 for a nonempty table.
 - Each history is null or an array of strict integer entries from -1 to 27. `to_play` is one of the four identities and its history is not null.
 - An empty table requires `to_play: "p0"` and tile 27 in `your_tiles`; otherwise reject with HTTP 400 before any model call. Do not retrospectively validate a complete opening chronology from potentially lost histories on a nonempty table.
-- Reject unexpected request properties; do not forward arbitrary client text into prompts. Histories are context, not an alternative source for reconstructing the hand.
+- Reject unexpected request properties (anything not documented here, including in the Master's contract, `domino-master.md` Step 5); do not forward arbitrary client text into prompts. Histories are context, not an alternative source for reconstructing the hand.
 
 Compute legal moves in Python independently of the LLM. On an empty table the only legal move is `(27, head)`, resulting in ends `(6,6)`. Still invoke the LLM for that valid forced move; invalid output uses the usual bounded repair/fallback, which can only return tile 27 at `head`. Otherwise include a `(tile, head)` move if the tile contains `head`, and a `(tile, tail)` move if it contains `tail`. Include both when both apply. The only permitted move when this list is empty is `(-1, "")`.
 
@@ -124,7 +133,7 @@ This is a single bounded decision agent per API instance. It needs no web access
 
 ### Context structure
 
-Replace `{{GAME_STATE_JSON}}` with exactly the validated request object. Replace `{{DECODED_CONTEXT_JSON}}` with an object containing `hand` entries (`tile`, `values`, `points`) in `your_tiles` order, `table` entries (`tile`, `values`) in table order, and `team_context`. The values are catalogue values, not oriented tile ends. `team_context` contains `team` (`Team0` or `Team1`), `teammate`, `opponents` (the two opposing IDs), `next_player` (next active ID or null) and `next_player_is_teammate` (boolean). Derive it anew from `to_play` and null histories; do not add fields to the Master's request/response.
+Replace `{{GAME_STATE_JSON}}` with exactly the validated request object. Replace `{{DECODED_CONTEXT_JSON}}` with an object containing `hand` entries (`tile`, `values`, `points`) in `your_tiles` order, `table` entries (`tile`, `values`) in table order, and `team_context`. The values are catalogue values, not oriented tile ends. `team_context` contains `team` (`Team0` or `Team1`), `teammate`, `opponents` (the two opposing IDs), `next_player` (next active ID or null), `next_player_is_teammate` (boolean) and `block_comparison_player` (the fixed next seat, `p{(i+1) mod 4}`, even when disqualified). `next_player` answers who plays next and is used with NEXT PLAYER FAILS. `block_comparison_player` is the seat whose remaining pips would be compared with this player's if this player's tile blocked the table. It is always an opponent and differs from `next_player` only after disqualifications. Derive it anew from `to_play` and null histories; do not add fields to the Master's request/response.
 
 Replace `{{LEGAL_MOVES_JSON}}` with an array of objects containing `tile`, `position`, `points`, `resulting_head`, and `resulting_tail`. For a first move use its catalogue pair as the resulting ends and return `head`. For a matching end, replace that end with the tile's other number. A pass has zero points and unchanged ends. These annotations must be produced by Python, not inferred from model output.
 
@@ -159,7 +168,7 @@ Allow at most one repair call for malformed or illegal model output, only if bud
 
 If the provider fails, times out, returns invalid output after repair, or there is insufficient remaining budget, return a deterministic legal fallback before the Master deadline. Choose the highest-points legal tile, breaking ties by lowest identifier, then `head` before `tail`. If none is legal, pass. This fallback is an operational exception, not the agent's default strategy. Log its source explicitly. A valid incoming request must not be answered with an illegal pass because the LLM failed.
 
-Invalid startup configuration fails startup. Do not silently run with missing prompts, unavailable AI-Core dependencies, or missing credentials. Runtime provider failures use the fallback policy above. Leave the model/provider configurable through the actual AI-Core facilities discovered during implementation.
+Invalid startup configuration fails startup. Do not silently run with missing prompts, unavailable AI-Core dependencies, or missing credentials. Runtime provider failures use the fallback policy above. Leave the model/provider configurable through the actual AI-Core facilities discovered during implementation. A test-only `offline` provider value may be offered for integration and smoke tests: it never contacts a model, so every turn uses the logged deterministic fallback. It must be selected explicitly and never be a default.
 
 ## State, observability, and configuration
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, model_validator
 
@@ -17,6 +18,9 @@ class PlayRequest(BaseModel):
     p3: list[StrictInt] | None
     to_play: Literal["p0", "p1", "p2", "p3"]
     your_tiles: list[StrictInt] = Field(min_length=1, max_length=7)
+    # Optional diagnostic metadata from the Master; never used for move selection.
+    game_id: UUID | None = Field(default=None, strict=False)
+    turn: StrictInt | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def validate_game_state(self) -> PlayRequest:
@@ -82,3 +86,19 @@ class EndRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     win: StrictBool
+    # Optional diagnostic outcome metadata from the Master; logged only.
+    player: Literal["p0", "p1", "p2", "p3"] | None = None
+    reason: Literal["domino", "blocked", "forfeit", "no_contest"] | None = None
+    winning_team: Literal["Team0", "Team1"] | None = None
+    your_tiles: list[StrictInt] | None = Field(default=None, max_length=7)
+    game_id: UUID | None = Field(default=None, strict=False)
+    turn: StrictInt | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def validate_final_hand(self) -> EndRequest:
+        if self.your_tiles is not None:
+            if len(set(self.your_tiles)) != len(self.your_tiles):
+                raise ValueError("your_tiles identifiers must be distinct")
+            if any(tile < 0 or tile > 27 for tile in self.your_tiles):
+                raise ValueError("your_tiles identifiers must be between 0 and 27")
+        return self

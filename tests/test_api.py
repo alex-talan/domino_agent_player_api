@@ -127,3 +127,127 @@ def test_opening_is_double_six_including_repair_and_fallback(
     assert response.status_code == 200
     assert response.json() == {"tile": 27, "position": "head"}
     assert provider.call_count == calls
+
+
+GAME_ID = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+
+
+def test_master_shaped_play_and_end_payloads_are_accepted(
+    settings, game_request
+) -> None:
+    # Exact field set sent by master_api PlayerHttpClient (domino-master.md, Step 5).
+    provider = ApiProvider(ok(2, "head"))
+    master_play = {**game_request, "game_id": GAME_ID, "turn": 3}
+    master_end = {"win": False, "your_tiles": [0, 14, 19], "game_id": GAME_ID, "turn": 25}
+    with TestClient(create_app(settings, provider)) as client:
+        play = client.post("/play", json=master_play)
+        end = client.post("/end", json=master_end)
+        empty_hand_end = client.post("/end", json={**master_end, "your_tiles": []})
+
+    assert play.status_code == 200
+    assert play.json() == {"tile": 2, "position": "head"}
+    assert end.status_code == 200
+    assert empty_hand_end.status_code == 200
+
+
+def test_diagnostic_fields_are_not_rendered_into_the_prompt(
+    settings, game_request
+) -> None:
+    captured: list[object] = []
+
+    class CapturingProvider(ApiProvider):
+        async def invoke_structured(self, messages, output_type):
+            captured.extend(messages)
+            return await super().invoke_structured(messages, output_type)
+
+    provider = CapturingProvider(ok(2, "head"))
+    with TestClient(create_app(settings, provider)) as client:
+        client.post("/play", json={**game_request, "game_id": GAME_ID, "turn": 3})
+
+    rendered = " ".join(str(message) for message in captured)
+    assert '"your_tiles":[2,11]' in rendered
+    assert GAME_ID not in rendered
+    assert '"turn"' not in rendered
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"turn": 0},
+        {"turn": -1},
+        {"turn": "3"},
+        {"game_id": "not-a-uuid"},
+        {"unexpected": "field"},
+    ],
+)
+def test_invalid_diagnostic_fields_are_400(settings, game_request, extra) -> None:
+    provider = ApiProvider(ok(2, "head"))
+    with TestClient(create_app(settings, provider)) as client:
+        response = client.post("/play", json={**game_request, **extra})
+
+    assert response.status_code == 400
+    assert provider.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"win": True, "your_tiles": [1, 1]},
+        {"win": True, "your_tiles": [28]},
+        {"win": True, "your_tiles": [0, 1, 2, 3, 4, 5, 6, 7]},
+        {"win": True, "turn": 0},
+        {"win": True, "unexpected": 1},
+    ],
+)
+def test_invalid_end_payloads_are_400(settings, payload) -> None:
+    with TestClient(create_app(settings, ApiProvider())) as client:
+        assert client.post("/end", json=payload).status_code == 400
+
+
+def test_offline_provider_plays_the_logged_fallback(settings, game_request, caplog) -> None:
+    from domino_player.config import create_provider
+    from dataclasses import replace
+
+    offline = create_provider(replace(settings, provider="offline"))
+    with caplog.at_level("INFO"), TestClient(create_app(settings, offline)) as client:
+        response = client.post("/play", json=game_request)
+
+    assert response.status_code == 200
+    assert response.json() == {"tile": 11, "position": "tail"}
+    assert "source=fallback" in caplog.text
+    assert "failure_category=OfflineProviderError" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        {"player": "p0", "reason": "domino", "winning_team": "Team0"},
+        {"player": "p3", "reason": "blocked", "winning_team": "Team1"},
+        {"player": "p2", "reason": "forfeit", "winning_team": "Team1"},
+        {"reason": "no_contest", "winning_team": None},
+        {},
+    ],
+)
+def test_end_accepts_master_outcome_details(settings, outcome, caplog) -> None:
+    payload = {"win": True, "your_tiles": [], "game_id": GAME_ID, "turn": 9, **outcome}
+    with caplog.at_level("INFO"), TestClient(create_app(settings, ApiProvider())) as client:
+        response = client.post("/end", json=payload)
+
+    assert response.status_code == 200
+    expected_reason = outcome.get("reason") or "unavailable"
+    assert f"reason={expected_reason}" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        {"player": "p4"},
+        {"player": "P0"},
+        {"reason": "timeout"},
+        {"winning_team": "Team2"},
+        {"winning_team": 1},
+    ],
+)
+def test_end_rejects_invalid_outcome_details(settings, outcome) -> None:
+    with TestClient(create_app(settings, ApiProvider())) as client:
+        assert client.post("/end", json={"win": True, **outcome}).status_code == 400

@@ -49,7 +49,8 @@ Create a `.env` file in the repository root with the following values, or set th
 ```text
 AI_CORE_PROVIDER=openai
 AI_CORE_MODEL=<provider model or deployment name>
-TURN_TIMEOUT_SECONDS=<positive number below the Master's HTTP timeout>
+TURN_TIMEOUT_SECONDS=7
+MASTER_TIMEOUT_SECONDS=10
 AI_CORE_TEMPERATURE=0
 OPENAI_API_KEY=<secret from the environment or secret manager>
 ```
@@ -57,6 +58,8 @@ OPENAI_API_KEY=<secret from the environment or secret manager>
 Startup automatically loads the repository-root `.env` for both `python -m domino_player` and the Uvicorn ASGI entry point. It does not search the current working directory. Existing process environment variables take precedence over `.env` values. The file is optional when the required variables are already set in the environment. Keep credentials out of Git; `.env` is ignored by this repository.
 
 `TURN_TIMEOUT_SECONDS` is required because the Master's timeout is deployment specific. The AI-Core adapter may retry rate limits, but all attempts and one optional response repair are bounded by this total deadline.
+
+The Master disqualifies a player whose `/play` call exceeds `Domino:PlayerTimeoutSeconds` (default **10 s**). Keep `TURN_TIMEOUT_SECONDS` at least 2 s below it (for example `7`), so the deterministic fallback can still answer in time. Set `MASTER_TIMEOUT_SECONDS` to the Master's value to make startup fail when the two settings are inconsistent. `.env.example` contains a sanitized starting configuration.
 
 Supported `AI_CORE_PROVIDER` values and their provider-specific configuration:
 
@@ -69,6 +72,7 @@ Supported `AI_CORE_PROVIDER` values and their provider-specific configuration:
 | `ollama` | `AI_CORE_MODEL` | Optional `OLLAMA_BASE_URL` (default `http://localhost:11434`) |
 | `openrouter` | OpenRouter model ID | `OPENROUTER_API_KEY` |
 | `vertex-ai` | `AI_CORE_MODEL` | ADC credentials, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` |
+| `offline` | any value (ignored) | None. **Test-only:** never calls a model; every turn uses the deterministic fallback and is logged with `source=fallback failure_category=OfflineProviderError`. Used by the cross-project smoke test. |
 
 `AI_CORE_TEMPERATURE` defaults to `0` and must be between 0 and 2. Prompts are loaded from the repository's `prompts/` directory by default. Set `DOMINO_PROMPTS_DIR` to an alternate prompt directory; relative paths are resolved from the project root, not the process working directory. `APP_HOST` and `APP_PORT` configure the bind address and port (defaults: `0.0.0.0` and `8000`).
 
@@ -117,7 +121,7 @@ Both instances are stateless and can run concurrently. No teammate-to-teammate c
 
 ## Master callbacks
 
-`POST /play` accepts the exact Master fields and rejects unexpected properties.
+`POST /play` accepts the exact Master fields, including the optional diagnostic `game_id` (UUID) and `turn` (positive integer) that the Master always sends, and rejects any other property. `game_id` and `turn` are logged in the `domino_decision` line but are never rendered into the prompts.
 Example:
 
 ```json
@@ -147,13 +151,13 @@ I expose a number the next opponent previously failed to match while keeping an 
 
 Fallback moves log no reasoning. The summary is never returned to the Master (the `/play` response model is `{tile, position}` only) and is not persisted by the application. Container stdout follows Docker's logging configuration; apply your deployment's retention policy.
 
-`POST /end` accepts `{"win": true}` or `{"win": false}` for the supplied team outcome, logs the result, and returns HTTP 200 with an empty body. It does not call the model or affect later turns. It has no player/game identifier; the player does not infer a result or correlate notifications across games.
+`POST /end` accepts `{"win": true}` or `{"win": false}` for the supplied team outcome, plus the optional `your_tiles` (final hand, 0–7 unique identifiers), `game_id`, `turn`, `player` (`p0`–`p3`), `reason` (`domino`, `blocked`, `forfeit`, `no_contest`) and `winning_team` (`Team0`, `Team1` or null) sent by the Master. Invalid values return HTTP 400. It logs the result and returns HTTP 200 with an empty body. It does not call the model or affect later turns. The player does not infer a result or correlate notifications across games; `game_id` is logged for diagnostics only.
 
 Prompts can be customized in `prompts/domino-system.md` and `prompts/domino-player.md`. Keep the four literal JSON placeholders in the player prompt exactly once each.
 
 `{{NEXT_PLAYER_FAILS}}` is filled by `compute_next_player_fails` in `src/domino_player/rules.py`: the sorted numbers the next active player is known not to hold, deduced from their passes (each pass on a nonempty table means they held neither exposed end). Histories are replayed round by round in p0–p3 order, over every possible tile placement; only numbers proven on all branches consistent with the current `head`/`tail` are kept. Example: p1 to play, `p2: [-1]` passed on ends 4/3 → `[3, 4]`, so playing `(0,4)` on tail 0 exposes a 4 that p2 cannot answer.
 
-The decoded context also includes `team_context`: `team`, `teammate`, `opponents`, `next_player`, and `next_player_is_teammate`. The last flag prevents blindly treating a forced pass as advantageous when disqualifications make the next active player a teammate. No extra fields are added to the Master's request or response.
+The decoded context also includes `team_context`: `team`, `teammate`, `opponents`, `next_player`, `next_player_is_teammate`, and `block_comparison_player`. `block_comparison_player` is the fixed next seat whose pips the Master compares if this player blocks the table, even when that seat is disqualified. The last flag prevents blindly treating a forced pass as advantageous when disqualifications make the next active player a teammate. No extra fields are added to the Master's request or response.
 
 ## Checks
 

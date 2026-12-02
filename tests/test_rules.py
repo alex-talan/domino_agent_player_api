@@ -156,6 +156,8 @@ def test_team_membership_is_derived_from_current_identity(
     assert context["opponents"] == opponents
     assert context["next_player"] == ("p1", "p2", "p3", "p0")[int(player[1])]
     assert context["next_player_is_teammate"] is False
+    assert context["block_comparison_player"] == context["next_player"]
+    assert context["block_comparison_player"] in opponents
 
 
 def test_next_active_player_can_be_teammate_after_disqualification() -> None:
@@ -165,6 +167,8 @@ def test_next_active_player_can_be_teammate_after_disqualification() -> None:
 
     assert compute_team_context(request)["next_player"] == "p2"
     assert compute_team_context(request)["next_player_is_teammate"] is True
+    # The Master still compares a block against the fixed next seat, even though it is disqualified.
+    assert compute_team_context(request)["block_comparison_player"] == "p1"
     assert compute_next_player_fails(request) == [6]
 
 
@@ -173,6 +177,7 @@ def test_team_context_without_another_active_player() -> None:
 
     assert compute_team_context(request)["next_player"] is None
     assert compute_team_context(request)["next_player_is_teammate"] is False
+    assert compute_team_context(request)["block_comparison_player"] == "p1"
 
 
 def test_double_six_is_not_mandatory_after_opening() -> None:

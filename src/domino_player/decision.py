@@ -218,10 +218,12 @@ class DominoPlayer:
         assert move is not None
         elapsed_ms = int((time.monotonic() - state["started"]) * 1000)
         logger.info(
-            "domino_decision request_id=%s player=%s tile=%d position=%s "
+            "domino_decision request_id=%s game_id=%s turn=%s player=%s tile=%d position=%s "
             "source=%s elapsed_ms=%d retry_count=%d failure_category=%s "
             "token_usage=unavailable",
             state["request_id"],
+            state["request"].game_id or "unavailable",
+            state["request"].turn or "unavailable",
             state["request"].to_play,
             move.tile,
             move.position,

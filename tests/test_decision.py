@@ -137,6 +137,8 @@ async def test_model_is_warned_when_next_active_player_is_teammate(settings) -> 
 
     text = provider.calls[0][1].text
     assert '"next_player":"p2","next_player_is_teammate":true' in text
+    assert '"block_comparison_player":"p1"' in text
+    assert "block_comparison_player" in provider.calls[0][0].text
     assert "[6]" in text.split("NEXT PLAYER FAILS — JSON DATA", 1)[1]
     assert "this player is your teammate" in text
 

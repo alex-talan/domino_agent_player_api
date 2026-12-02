@@ -10,6 +10,8 @@ from llm_providers.domain.ports.llm_provider import LlmProvider
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / ".env"
+# Time kept for fallback selection, logging and HTTP delivery after the turn budget.
+MASTER_TIMEOUT_MARGIN_SECONDS = 2.0
 
 
 @dataclass(frozen=True)
@@ -39,10 +41,20 @@ class Settings:
             "ollama",
             "openrouter",
             "vertex-ai",
+            "offline",
         }:
             raise ValueError(f"Unsupported AI_CORE_PROVIDER: {provider}")
 
         timeout = _positive_float("TURN_TIMEOUT_SECONDS", required=True)
+        master_timeout_text = os.getenv("MASTER_TIMEOUT_SECONDS", "").strip()
+        if master_timeout_text:
+            master_timeout = _positive_float("MASTER_TIMEOUT_SECONDS", required=True)
+            if timeout > master_timeout - MASTER_TIMEOUT_MARGIN_SECONDS:
+                raise ValueError(
+                    "TURN_TIMEOUT_SECONDS must be at least "
+                    f"{MASTER_TIMEOUT_MARGIN_SECONDS:g}s below MASTER_TIMEOUT_SECONDS "
+                    "so the fallback can answer before the Master disqualifies the player"
+                )
         temperature = _positive_float("AI_CORE_TEMPERATURE", default=0.0)
         if temperature > 2:
             raise ValueError("AI_CORE_TEMPERATURE must be between 0 and 2")
@@ -148,6 +160,11 @@ def create_provider(settings: Settings) -> LlmProvider:
             model=model,
             temperature=temperature,
         )
+
+    if provider_name == "offline":
+        from domino_player.offline_provider import OfflineLlmProvider
+
+        return OfflineLlmProvider()
 
     raise ValueError(f"Unsupported AI_CORE_PROVIDER: {provider_name}")
 

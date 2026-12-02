@@ -11,7 +11,7 @@ Choose one supplied legal move for this turn using the system rules. Optimize fo
 {{GAME_STATE_JSON}}
 
 ## DECODED CONTEXT — JSON DATA
-`hand` lists `tile`, catalogue values and points. table lists tile and catalogue values, not oriented ends. team_context supplies your team, teammate, opponents, next_player (next active player, or `null`) and next_player_is_teammate. Team membership never changes when a player is disqualified.
+`hand` lists `tile`, catalogue values and points. table lists tile and catalogue values, not oriented ends. team_context supplies your team, teammate, opponents, next_player (next active player, or `null`), next_player_is_teammate and block_comparison_player. Use next_player for who plays next. Use block_comparison_player (the fixed next seat, an opponent, even if disqualified) for block reasoning. Team membership never changes when a player is disqualified.
 {{DECODED_CONTEXT_JSON}}
 
 ## LEGAL MOVES — JSON DATA
@@ -36,7 +36,7 @@ Compare how many remaining tiles match either resulting end and whether both end
 Use NEXT PLAYER FAILS to limit an opponent when strategically useful, balancing the effect on your teammate and your own future moves. If the next active player is your teammate, exposing their known missing numbers can harm your team. Never infer that all opponents share one player's missing numbers.
 
 ### 4. Balance team finishing opportunities and blocking risk
-Finish your own hand immediately if possible. Otherwise weigh team progress, flexibility, opponents' progress and remaining points. If considering a block, the blocker is the last player to place a tile, not the last to pass. Only that player's remaining pip total and the next player's remaining pip total are compared; the lower wins for their team, with ties awarded to the blocker's team. Do not sum partners' hands or use the minimum across all four players. If you would be the blocker, compare your post-move points with the next player's uncertain remaining points. Do not claim a certain winning block from hidden hands. The Master detects blocks and declares results, including disqualification edge cases; do not perform end detection yourself.
+Finish your own hand immediately if possible. Otherwise weigh team progress, flexibility, opponents' progress and remaining points. If considering a block, the blocker is the last player to place a tile, not the last to pass. Only that player's remaining pip total and the remaining pip total of the fixed next seat (team_context.block_comparison_player when you are the blocker, not necessarily next_player) are compared; the lower wins for their team, with ties awarded to the blocker's team. Do not sum partners' hands or use the minimum across all four players. If you would be the blocker, compare your post-move points with block_comparison_player's uncertain remaining points. If that seat is disqualified, your team wins the block outright. Do not claim a certain winning block from hidden hands. The Master detects blocks and declares results, including disqualification edge cases; do not perform end detection yourself.
 
 ## RESPONSE FORMAT
 Return exactly {"tile": <integer>, "position": <string>, "reasoning": <string>}. Use a few plain-text sentences summarizing the decisive strategy and relevant team considerations, not a detailed chain of thought. For the mandatory opening, briefly state the double-six rule; for a pass, state that no tile is playable. There is no requirement to choose the highest-points tile. Do not assume hidden information or add text outside the JSON object.

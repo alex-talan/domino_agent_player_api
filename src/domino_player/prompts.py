@@ -15,6 +15,8 @@ GAME_STATE_TOKEN = "{{GAME_STATE_JSON}}"
 DECODED_CONTEXT_TOKEN = "{{DECODED_CONTEXT_JSON}}"
 LEGAL_MOVES_TOKEN = "{{LEGAL_MOVES_JSON}}"
 NEXT_PLAYER_FAILS_TOKEN = "{{NEXT_PLAYER_FAILS}}"
+# Master metadata that is logged but never rendered into the model context.
+DIAGNOSTIC_FIELDS = frozenset({"game_id", "turn"})
 TOKENS = (
     GAME_STATE_TOKEN,
     DECODED_CONTEXT_TOKEN,
@@ -59,7 +61,9 @@ def render_player_prompt(
         for tile_id in request.table
     ]
     replacements = {
-        GAME_STATE_TOKEN: _to_json(request.model_dump(mode="json")),
+        GAME_STATE_TOKEN: _to_json(
+            request.model_dump(mode="json", exclude=DIAGNOSTIC_FIELDS)
+        ),
         DECODED_CONTEXT_TOKEN: _to_json(
             {"hand": hand, "table": table, "team_context": compute_team_context(request)}
         ),

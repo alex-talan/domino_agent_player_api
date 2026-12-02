@@ -59,7 +59,17 @@ def create_app(
 
     @application.post("/end", status_code=200)
     async def end(payload: EndRequest) -> Response:
-        logger.info("domino_game_end win=%s", payload.win)
+        logger.info(
+            "domino_game_end win=%s game_id=%s turn=%s final_tiles=%s "
+            "player=%s reason=%s winning_team=%s",
+            payload.win,
+            payload.game_id or "unavailable",
+            payload.turn or "unavailable",
+            "unavailable" if payload.your_tiles is None else payload.your_tiles,
+            payload.player or "unavailable",
+            payload.reason or "unavailable",
+            payload.winning_team or "unavailable",
+        )
         return Response(status_code=200)
 
     return application

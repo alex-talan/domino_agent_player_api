@@ -120,3 +120,33 @@ def test_application_startup_fails_without_required_configuration(monkeypatch) -
     with pytest.raises(ValueError, match="AI_CORE_PROVIDER"):
         with TestClient(create_app()):
             pass
+
+
+def _base_env(monkeypatch: pytest.MonkeyPatch, turn_timeout: str) -> None:
+    monkeypatch.setenv("AI_CORE_PROVIDER", "ollama")
+    monkeypatch.setenv("AI_CORE_MODEL", "test-model")
+    monkeypatch.setenv("TURN_TIMEOUT_SECONDS", turn_timeout)
+
+
+@pytest.mark.parametrize(("turn", "master"), [("7", "10"), ("8", "10"), ("60", "")])
+def test_turn_budget_is_accepted_below_master_timeout_or_without_it(
+    monkeypatch, turn, master
+) -> None:
+    _base_env(monkeypatch, turn)
+    if master:
+        monkeypatch.setenv("MASTER_TIMEOUT_SECONDS", master)
+    else:
+        monkeypatch.delenv("MASTER_TIMEOUT_SECONDS", raising=False)
+
+    assert Settings.from_env().turn_timeout_seconds == float(turn)
+
+
+@pytest.mark.parametrize(("turn", "master"), [("9", "10"), ("60", "10"), ("5", "0")])
+def test_turn_budget_too_close_to_master_timeout_fails_startup(
+    monkeypatch, turn, master
+) -> None:
+    _base_env(monkeypatch, turn)
+    monkeypatch.setenv("MASTER_TIMEOUT_SECONDS", master)
+
+    with pytest.raises(ValueError):
+        Settings.from_env()
